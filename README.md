@@ -24,7 +24,7 @@ import { TornadoClient } from 'tornado-api';
 
 const tornado = new TornadoClient({ apiKey: process.env.TORNADO_API_KEY });
 
-const created = await tornado.createJob({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' });
+const created = await tornado.createJob({ url: 'https://www.youtube.com/watch?v=VIDEO_ID' });
 if ('job_id' in created) {
   const job = await tornado.waitForJob(created.job_id);
   console.log(job.status, job.s3_url);
@@ -210,6 +210,10 @@ npm test        # builds ESM and CommonJS, then runs node:test against a local m
 ```
 
 The tests never call the real API.
+
+## Content and rights
+
+Only submit content you own, have licensed, or are otherwise authorized to use. A public URL does not grant the right to copy or reuse its content. Use of the API is subject to the [Terms of Service](https://tornadoapi.io/terms) and the [Acceptable Use Policy](https://tornadoapi.io/acceptable-use). Rights holders can report content at [tornadoapi.io/notice-and-takedown](https://tornadoapi.io/notice-and-takedown).
 
 ## License
 
