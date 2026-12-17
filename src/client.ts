@@ -31,6 +31,7 @@ import type {
   Usage,
 } from './types.js';
 import { DEFAULT_BASE_URL, USER_AGENT } from './version.js';
+import { NEVER_RETRIED_CODES, RETRIED_5XX_CODES, RETRIED_4XX_CODES } from './retry-policy.js';
 
 /** Options of {@link TornadoClient}. */
 export interface ClientOptions {
@@ -86,18 +87,6 @@ const JOB_WAIT_TIMEOUT_MS = 30 * 60_000;
 const BATCH_POLL_INTERVAL_MS = 10_000;
 const BATCH_WAIT_TIMEOUT_MS = 2 * 60 * 60_000;
 
-/**
- * 5xx codes that errors.mdx documents as refusals before the request is
- * accepted. They are the only 5xx retried on calls that create jobs, because
- * another 5xx (for example a 503 during monthly admission) can follow a write
- * whose acknowledgement was lost, and resending would create a duplicate.
- */
-const PRE_ADMISSION_5XX_CODES: ReadonlySet<string> = new Set([
-  'internal_error',
-  'billing_status_unavailable',
-  'rate_limiter_unavailable',
-  'credential_encryption_unavailable',
-]);
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
@@ -108,7 +97,7 @@ interface RequestSpec {
   body?: unknown;
   /** Safe to send again when no response was received (network error, timeout). */
   replayable: boolean;
-  /** The call creates jobs: see PRE_ADMISSION_5XX_CODES. */
+  /** The call creates jobs: see RETRIED_5XX_CODES. */
   createsJobs?: boolean;
 }
 
@@ -578,9 +567,11 @@ export class TornadoClient {
 // ---------------------------------------------------------------------------
 
 function shouldRetry(spec: RequestSpec, error: TornadoAPIError): boolean {
+  if (error.code !== undefined && NEVER_RETRIED_CODES.has(error.code)) return false;
   if (error.status === 429) return true;
+  if (error.code !== undefined && RETRIED_4XX_CODES.has(error.code)) return true;
   if (error.status >= 500) {
-    return !spec.createsJobs || (error.code !== undefined && PRE_ADMISSION_5XX_CODES.has(error.code));
+    return !spec.createsJobs || (error.code !== undefined && RETRIED_5XX_CODES.has(error.code));
   }
   return false;
 }
