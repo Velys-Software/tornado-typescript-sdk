@@ -30,7 +30,7 @@ Relevés sur `main` le 2026-12-05. Univers : `live` actif, `leftover` résiduel,
 | usage | Consommation du compte | live | `src/client.ts:408`, `src/types.ts:626` |
 | storage | Destination de stockage portée par le job ou par le compte | live | `src/types.ts:147`, `:200` |
 | errors | Hiérarchie des erreurs par statut HTTP | live | `src/errors.ts:24`, `:51`, `:152` |
-| retry | Nouvelles tentatives sur 429 et 5xx | live | `src/client.ts:417`, `:580`, `:595` |
+| retry | Nouvelles tentatives sur 429 et 5xx ; codes jamais relancés et 5xx relançables à la création tirés de la politique de l'API (copie `test/fixtures/error_retry_policy.json`) | live | `src/client.ts:569`, `src/retry-policy.ts` |
 | webhook | Vérification et lecture des webhooks | live | `src/webhooks.ts:42`, `:75`, `:112`, `:226` |
 
 ## Règles

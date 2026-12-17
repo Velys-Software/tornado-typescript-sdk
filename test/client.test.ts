@@ -430,6 +430,22 @@ describe('retries', () => {
     }
   });
 
+  test('a code the API says never to retry is not retried, even as 429 or 503', async () => {
+    for (const [status, code] of [[429, 'monthly_job_limit_reached'], [503, 'job_creation_unavailable']] as const) {
+      await withServer(
+        (_req, res) => sendJson(res, status, { error: code, message: 'no retry' }, { 'retry-after': '0' }),
+        async (server) => {
+          await assert.rejects(client(server.baseUrl).getUsage(), (e: unknown) => {
+            assert.ok(e instanceof TornadoAPIError);
+            assert.equal(e.code, code);
+            return true;
+          });
+          assert.equal(server.requests.length, 1, code);
+        },
+      );
+    }
+  });
+
   test('a Retry-After longer than 60 s is not waited for', async () => {
     await withServer(
       (_req, res) => sendJson(res, 429, { error: 'Server is at capacity, please retry later' }, { 'retry-after': '120' }),
