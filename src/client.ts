@@ -91,12 +91,17 @@ const BATCH_WAIT_TIMEOUT_MS = 2 * 60 * 60_000;
  * accepted. They are the only 5xx retried on calls that create jobs, because
  * another 5xx (for example a 503 during monthly admission) can follow a write
  * whose acknowledgement was lost, and resending would create a duplicate.
+ * `job_creation_unavailable` is that case named by the API: never retried.
  */
 const PRE_ADMISSION_5XX_CODES: ReadonlySet<string> = new Set([
   'internal_error',
   'billing_status_unavailable',
   'rate_limiter_unavailable',
   'credential_encryption_unavailable',
+  // Our database was out of reach before anything was written.
+  'service_unavailable',
+  'quota_unavailable',
+  'service_busy',
 ]);
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';

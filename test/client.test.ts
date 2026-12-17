@@ -411,7 +411,7 @@ describe('retries', () => {
   });
 
   test('createJob, createBulkJobs and retryJob are retried on documented pre-admission 5xx codes', async () => {
-    for (const code of ['rate_limiter_unavailable', 'billing_status_unavailable', 'internal_error', 'credential_encryption_unavailable']) {
+    for (const code of ['rate_limiter_unavailable', 'billing_status_unavailable', 'internal_error', 'credential_encryption_unavailable', 'service_unavailable', 'quota_unavailable', 'service_busy']) {
       await withServer(
         (req, res, i) => {
           if (i % 2 === 0) return sendJson(res, code === 'internal_error' ? 500 : 503, { error: code }, { 'retry-after': '0' });
