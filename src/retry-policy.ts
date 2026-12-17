@@ -14,12 +14,12 @@ export const NEVER_RETRIED_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Every 5xx the API retries by policy (derived from the API's retry fixture by
- * `retry-policy.test.ts`). On calls that create jobs only a 5xx with one of these
- * codes is retried: the API names the one case where a new job may exist
- * (`job_creation_unavailable`, never retried), while a 5xx without a known code
- * (a proxy page, a lost acknowledgement) could hide one. Resending a code here is
- * safe because the API skips what is done (`batch_partially_started`,
+ * Every 5xx code the API's retry policy marks as retried (derived from its retry
+ * fixture by `retry-policy.test.ts`). On calls that create jobs only a 5xx with one
+ * of these codes is retried: the API names the one case where a new job may exist
+ * (`job_creation_unavailable`, never retried), while a 5xx without a known code (a
+ * proxy page, a lost acknowledgement) could hide one. Resending a code here is safe
+ * because the API skips what is done (`batch_partially_started`,
  * `storage_delete_failed`), not because nothing was written.
  */
 export const RETRIED_5XX_CODES: ReadonlySet<string> = new Set([
