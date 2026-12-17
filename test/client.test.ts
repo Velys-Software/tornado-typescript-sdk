@@ -446,6 +446,19 @@ describe('retries', () => {
     }
   });
 
+  test('an idempotency key still in progress is sent again after its wait', async () => {
+    await withServer(
+      (_req, res, i) =>
+        i === 0
+          ? sendJson(res, 409, { error: 'idempotency_key_in_progress', message: 'Retry in 2 seconds.', retry_after: 0 }, { 'retry-after': '0' })
+          : sendJson(res, 200, { client_name: 'A', usage_count: 0, storage_usage_gb: 0 }),
+      async (server) => {
+        await client(server.baseUrl).getUsage();
+        assert.equal(server.requests.length, 2);
+      },
+    );
+  });
+
   test('a Retry-After longer than 60 s is not waited for', async () => {
     await withServer(
       (_req, res) => sendJson(res, 429, { error: 'Server is at capacity, please retry later' }, { 'retry-after': '120' }),

@@ -37,3 +37,9 @@ export const PRE_ADMISSION_5XX_CODES: ReadonlySet<string> = new Set([
   'internal_error',
   'service_unavailable',
 ]);
+
+/**
+ * 4xx the API asks to send again after its wait: the same request, with the
+ * same idempotency key, gets the earlier request's answer once it is ready.
+ */
+export const RETRIED_4XX_CODES: ReadonlySet<string> = new Set(['idempotency_key_in_progress']);
