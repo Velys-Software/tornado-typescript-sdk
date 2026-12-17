@@ -14,13 +14,15 @@ export const NEVER_RETRIED_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 5xx codes worth retrying. They are the only 5xx retried on calls that create
- * jobs: the API answers them before anything is written, and names the one case
- * where a job may exist (`job_creation_unavailable`, never retried). A 5xx
- * without a known code (a proxy page, a lost acknowledgement) is not retried
- * there, because resending could create a duplicate.
+ * Every 5xx the API retries by policy (derived from the API's retry fixture by
+ * `retry-policy.test.ts`). On calls that create jobs only a 5xx with one of these
+ * codes is retried: the API names the one case where a new job may exist
+ * (`job_creation_unavailable`, never retried), while a 5xx without a known code
+ * (a proxy page, a lost acknowledgement) could hide one. Resending a code here is
+ * safe because the API skips what is done (`batch_partially_started`,
+ * `storage_delete_failed`), not because nothing was written.
  */
-export const PRE_ADMISSION_5XX_CODES: ReadonlySet<string> = new Set([
+export const RETRIED_5XX_CODES: ReadonlySet<string> = new Set([
   'billing_status_unavailable',
   'marketplace_unavailable',
   'rate_limiter_unavailable',

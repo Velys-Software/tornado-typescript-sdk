@@ -31,7 +31,7 @@ import type {
   Usage,
 } from './types.js';
 import { DEFAULT_BASE_URL, USER_AGENT } from './version.js';
-import { NEVER_RETRIED_CODES, PRE_ADMISSION_5XX_CODES, RETRIED_4XX_CODES } from './retry-policy.js';
+import { NEVER_RETRIED_CODES, RETRIED_5XX_CODES, RETRIED_4XX_CODES } from './retry-policy.js';
 
 /** Options of {@link TornadoClient}. */
 export interface ClientOptions {
@@ -97,7 +97,7 @@ interface RequestSpec {
   body?: unknown;
   /** Safe to send again when no response was received (network error, timeout). */
   replayable: boolean;
-  /** The call creates jobs: see PRE_ADMISSION_5XX_CODES. */
+  /** The call creates jobs: see RETRIED_5XX_CODES. */
   createsJobs?: boolean;
 }
 
@@ -571,7 +571,7 @@ function shouldRetry(spec: RequestSpec, error: TornadoAPIError): boolean {
   if (error.status === 429) return true;
   if (error.code !== undefined && RETRIED_4XX_CODES.has(error.code)) return true;
   if (error.status >= 500) {
-    return !spec.createsJobs || (error.code !== undefined && PRE_ADMISSION_5XX_CODES.has(error.code));
+    return !spec.createsJobs || (error.code !== undefined && RETRIED_5XX_CODES.has(error.code));
   }
   return false;
 }
