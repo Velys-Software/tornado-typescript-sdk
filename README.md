@@ -1,5 +1,7 @@
 # Tornado API SDK for TypeScript and JavaScript
 
+Every method, option and default: [REFERENCE.md](https://github.com/Velys-Software/tornado-typescript-sdk/blob/main/REFERENCE.md).
+
 Official client for [Tornado API](https://tornadoapi.io). Send a YouTube or Spotify URL; Tornado delivers the video or audio file to your storage (S3-compatible, Azure Blob, Google Cloud Storage, Alibaba OSS) or to Tornado-managed storage.
 
 - Node.js 18 or later. Uses the built-in `fetch`; no runtime dependency.
