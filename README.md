@@ -79,7 +79,11 @@ try {
 For a playlist, channel or show, wait on the batch:
 
 ```ts
-const created = await tornado.createJob({ url: 'https://open.spotify.com/show/7iQXmUT7XGuZSzAMjoNWlX' });
+// Listing a large collection can take minutes: allow more than the default 60 s.
+const created = await tornado.createJob(
+  { url: 'https://open.spotify.com/show/7iQXmUT7XGuZSzAMjoNWlX' },
+  { timeoutMs: 5 * 60_000 },
+);
 if ('batch_id' in created) {
   const batch = await tornado.waitForBatch(created.batch_id, { timeoutMs: Infinity });
   console.log(batch.status, batch.completed_episodes, '/', batch.total_episodes);
@@ -172,7 +176,7 @@ Not in this version: the storage and Slack configuration endpoints (`/user/*`).
 | `TornadoAPIError` | any other non-2xx status; base class of the above |
 | `TornadoConnectionError`, `TornadoTimeoutError` | no response, or no response in time |
 | `TornadoAbortError` | your `AbortSignal` fired |
-| `WaitTimeoutError` | `waitForJob` / `waitForBatch` reached `timeoutMs` |
+| `WaitTimeoutError` | `waitForJob` / `waitForBatch` reached `timeoutMs` (`TornadoTimeoutError` if no status was ever received) |
 
 All extend `TornadoError`. A `TornadoAPIError` has `status`, `code` (the `error` field of the body: a stable code such as `budget_paused`, or a sentence, depending on the check), `message`, `body`, `headers` and `retryAfterMs`.
 

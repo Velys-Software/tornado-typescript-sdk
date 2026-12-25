@@ -63,7 +63,9 @@ export interface WaitOptions<T> {
   /**
    * Overall limit in milliseconds; `Infinity` waits without limit.
    * Default 30 minutes for jobs, 2 hours for batches. Reaching it throws
-   * {@link WaitTimeoutError}; the job or batch keeps running on the server.
+   * {@link WaitTimeoutError}, or {@link TornadoTimeoutError} when no status was
+   * ever received; the job or batch keeps running on the server. A status read
+   * under way has 5 more seconds to finish.
    */
   timeoutMs?: number | undefined;
   /** Aborts the wait. */
@@ -85,6 +87,8 @@ const JOB_POLL_INTERVAL_MS = 3_000;
 const JOB_WAIT_TIMEOUT_MS = 30 * 60_000;
 const BATCH_POLL_INTERVAL_MS = 10_000;
 const BATCH_WAIT_TIMEOUT_MS = 2 * 60 * 60_000;
+/** Time left, once a wait limit is reached, for the status read under way to finish. */
+const FINAL_READ_GRACE_MS = 5_000;
 
 /**
  * 5xx codes that errors.mdx documents as refusals before the request is
@@ -176,6 +180,10 @@ export class TornadoClient {
    * A 5xx is retried only when the API documents it as a refusal before
    * acceptance; otherwise the error is thrown so that a job is never created
    * twice. Check your jobs before resubmitting.
+   *
+   * Listing a large playlist, channel or show can take longer than the default
+   * 60 s: pass a larger `timeoutMs`, because the server creates the batch even
+   * when the response is not waited for.
    */
   async createJob(params: CreateJobParams, options?: RequestOptions): Promise<CreateJobResponse> {
     return this.#request(
@@ -432,7 +440,7 @@ export class TornadoClient {
 
       const body = parseBody(raw.text);
       if (raw.status >= 200 && raw.status < 300) {
-        if (typeof body === 'string') {
+        if (typeof body === 'string' || body === null) {
           throw new TornadoError(
             `${spec.method} ${spec.path}: expected JSON, got a ${raw.status} response with a non-JSON body.`,
           );
@@ -469,6 +477,8 @@ export class TornadoClient {
 
   async #attempt(spec: RequestSpec, timeoutMs: number, signal?: AbortSignal): Promise<RawResponse> {
     if (signal?.aborted) throw new TornadoAbortError('The request was aborted.');
+    // Before the timer starts: a value that cannot be serialised throws here.
+    const body = spec.body === undefined ? undefined : JSON.stringify(spec.body);
 
     const controller = new AbortController();
     let timedOut = false;
@@ -486,11 +496,7 @@ export class TornadoClient {
       'user-agent': USER_AGENT,
       'x-api-key': this.#apiKey,
     };
-    let body: string | undefined;
-    if (spec.body !== undefined) {
-      headers['content-type'] = 'application/json';
-      body = JSON.stringify(spec.body);
-    }
+    if (body !== undefined) headers['content-type'] = 'application/json';
 
     // Called as a plain function: browsers and edge runtimes reject their own
     // `fetch` when `this` is another object.
@@ -557,21 +563,45 @@ export class TornadoClient {
     }
     const limit = checkTimeout(options.timeoutMs ?? defaultTimeout, 'timeoutMs');
     const { signal, onPoll } = options;
-    const start = performance.now();
+    const stillRunning = (state: T): WaitTimeoutError =>
+      new WaitTimeoutError(
+        `${label} ${id} is still ${state.status} after ${limit} ms. It keeps running on the server.`,
+        id,
+        state,
+      );
 
-    for (;;) {
-      const state = await read(signal);
-      onPoll?.(state);
-      if (isDone(state)) return state;
-      const remaining = limit - (performance.now() - start);
-      if (remaining <= 0) {
-        throw new WaitTimeoutError(
-          `${label} ${id} is still ${state.status} after ${limit} ms. It keeps running on the server.`,
-          id,
-          state,
-        );
+    // A read and its retries can outlast the limit by minutes: they are cut too.
+    const controller = new AbortController();
+    const onAbort = (): void => controller.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+    let expired = false;
+    const timer = limit + FINAL_READ_GRACE_MS <= MAX_TIMER_MS
+      ? setTimeout(() => {
+          expired = true;
+          controller.abort();
+        }, limit + FINAL_READ_GRACE_MS)
+      : undefined;
+    const start = performance.now();
+    let last: T | undefined;
+
+    try {
+      for (;;) {
+        const state = await read(controller.signal);
+        last = state;
+        onPoll?.(state);
+        if (isDone(state)) return state;
+        const remaining = limit - (performance.now() - start);
+        if (remaining <= 0) throw stillRunning(state);
+        await sleep(Math.min(interval, remaining), controller.signal);
       }
-      await sleep(Math.min(interval, remaining), signal);
+    } catch (error) {
+      if (!expired || !(error instanceof TornadoAbortError)) throw error;
+      if (last !== undefined) throw stillRunning(last);
+      throw new TornadoTimeoutError(`${label} ${id}: no status received within ${limit} ms.`);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 }
@@ -641,6 +671,8 @@ function segment(value: unknown, name: string): string {
   if (typeof value !== 'string' || value.length === 0) {
     throw new TypeError(`${name} must be a non-empty string.`);
   }
+  // URL parsing would resolve these, even percent-encoded, to another route.
+  if (value === '.' || value === '..') throw new TypeError(`${name} is not a valid ID.`);
   return encodeURIComponent(value);
 }
 

@@ -320,6 +320,23 @@ export interface ClipFile {
 }
 
 /**
+ * The delivered file does not start at the beginning of the video, because the
+ * first part of a live replay could not be retrieved.
+ */
+export interface ContentNotice {
+  code: 'beginning_unavailable' | (string & {});
+  /** English sentence for humans. */
+  message: string;
+  /** Estimated position in the video, in seconds, at which the file starts. */
+  estimated_start_seconds: number;
+  first_served_segment: number;
+  /** Measured duration of the file, when only the end of the replay was available. */
+  delivered_seconds?: number;
+  /** Duration announced by the source, in seconds. Present with `delivered_seconds`. */
+  source_duration_seconds?: number;
+}
+
+/**
  * A job, as returned by `GET /jobs/{id}`.
  *
  * Pending and Processing jobs carry only the base fields (`id`, `url`,
@@ -351,6 +368,8 @@ export interface Job {
   batch_id?: string | null;
   /** Multi-clip jobs, once delivered. The top-level `s3_url` is the first clip. */
   clip_files?: ClipFile[] | null;
+  /** Completed jobs whose file does not start at the beginning of the video. */
+  content_notice?: ContentNotice | null;
   /** Present when a requested conversion was not applied; the file was still delivered. */
   reencoding_notice?: string | null;
   download_speed_mbps?: number | null;
@@ -424,6 +443,8 @@ export interface JobListItem {
   /** Milliseconds since epoch. */
   finished_at?: number | null;
   file_size?: number | null;
+  /** Completed jobs whose file does not start at the beginning of the video. */
+  content_notice?: ContentNotice | null;
 }
 
 /** Query of `GET /jobs`. */

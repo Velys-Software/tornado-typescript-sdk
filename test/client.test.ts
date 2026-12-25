@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { describe, test } from 'node:test';
 import { inspect } from 'node:util';
 
@@ -113,12 +114,17 @@ describe('requests', () => {
   });
 
   test('getJob encodes the ID in the path and returns the job', async () => {
-    const job = { id: JOB_ID, url: VIDEO, status: 'Completed', s3_url: 'https://files.example/v.mp4?verify=1' };
+    const content_notice = {
+      code: 'beginning_unavailable', message: 'The file starts at about 1764 s.',
+      estimated_start_seconds: 1764, first_served_segment: 1764,
+    };
+    const job = { id: JOB_ID, url: VIDEO, status: 'Completed', s3_url: 'https://files.example/v.mp4?verify=1', content_notice };
     await withServer(
       (_req, res) => sendJson(res, 200, job),
       async (server) => {
         const result: Job = await client(server.baseUrl).getJob('a/b?c');
         assert.equal(result.status, 'Completed');
+        assert.equal(result.content_notice?.estimated_start_seconds, 1764);
         assert.equal(server.requests[0]!.method, 'GET');
         assert.equal(server.requests[0]!.url, '/jobs/a%2Fb%3Fc');
         assert.equal(server.requests[0]!.headers['content-type'], undefined);
@@ -331,6 +337,15 @@ describe('errors', () => {
       (_req, res) => sendText(res, 200, '<html>ok</html>'),
       async (server) => {
         await assert.rejects(client(server.baseUrl).getUsage(), (e: unknown) => e instanceof TornadoError && /non-JSON/.test(e.message));
+      },
+    );
+  });
+
+  test('a 2xx with an empty body is an error, not a null result', async () => {
+    await withServer(
+      (_req, res) => sendText(res, 200, ''),
+      async (server) => {
+        await assert.rejects(client(server.baseUrl).getJob(JOB_ID), (e: unknown) => e instanceof TornadoError && /non-JSON/.test(e.message));
       },
     );
   });
@@ -653,6 +668,30 @@ describe('waiting', () => {
     );
   });
 
+  test('the wait limit also bounds a status read that gets no answer', async () => {
+    const hangAfter = (answered: number) =>
+      withServer(
+        (_req, res, i) => {
+          if (i < answered) sendJson(res, 200, { id: JOB_ID, url: VIDEO, status: 'Processing' });
+        },
+        async (server) => {
+          const start = performance.now();
+          const error = await client(server.baseUrl, { timeoutMs: 4_000 })
+            .waitForJob(JOB_ID, { pollIntervalMs: 20, timeoutMs: 100 })
+            .then(() => assert.fail('expected a timeout'), (e: unknown) => e);
+          const elapsed = performance.now() - start;
+          if (answered > 0) {
+            assert.ok(error instanceof WaitTimeoutError, String(error));
+            assert.equal((error.last as Job).status, 'Processing');
+          } else {
+            assert.ok(error instanceof TornadoTimeoutError, String(error));
+          }
+          assert.ok(elapsed < 8_000, `elapsed ${elapsed}`);
+        },
+      );
+    await Promise.all([hangAfter(0), hangAfter(1)]);
+  });
+
   test('waitForJob can be aborted', async () => {
     await withServer(
       (_req, res) => sendJson(res, 200, { id: JOB_ID, url: VIDEO, status: 'Processing' }),
@@ -689,10 +728,24 @@ describe('argument checks', () => {
     await assert.rejects(c.getJob(''), TypeError);
     await assert.rejects(c.waitForJob(''), TypeError);
     await assert.rejects(c.getBatch(undefined as unknown as string), TypeError);
+    // URL parsing resolves dot segments, even percent-encoded: they would reach another route.
+    for (const dots of ['.', '..']) await assert.rejects(c.cancelJob(dots), TypeError);
     await assert.rejects(c.waitForJob(JOB_ID, { pollIntervalMs: 0 }), RangeError);
     await assert.rejects(c.createBulkJobs({} as never), TypeError);
     await assert.rejects(c.getUsage({ maxRetries: -1 }), RangeError);
     assert.throws(() => new TornadoClient({ apiKey: TEST_API_KEY, timeoutMs: 0 }), RangeError);
     assert.throws(() => new TornadoClient({ apiKey: TEST_API_KEY, baseUrl: 'ftp://x' }), TypeError);
+  });
+
+  test('a body that cannot be serialised leaves no timer and no listener behind', async () => {
+    // Missing from @types/node 18.
+    const { getActiveResourcesInfo } = process as unknown as { getActiveResourcesInfo(): string[] };
+    const timers = () => getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+    const { signal } = new AbortController();
+    const c = new TornadoClient({ apiKey: TEST_API_KEY, baseUrl: 'http://127.0.0.1:9' });
+    const before = timers();
+    await assert.rejects(c.createJob({ url: VIDEO, max_duration: 60n as never }, { signal }), TypeError);
+    assert.equal(timers(), before);
+    assert.equal(getEventListeners(signal, 'abort').length, 0);
   });
 });

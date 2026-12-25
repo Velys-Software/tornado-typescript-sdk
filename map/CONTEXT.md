@@ -13,7 +13,7 @@ Tout le code de la bibliothèque est actif. Les tests et exemples ne sont pas li
 | Nom | Sens 1 | Sens 2 |
 |---|---|---|
 | Authentification d'un webhook | Clé partagée `X-Tornado-Webhook-Key` : `src/webhooks.ts:21`, `:42` | Signature `X-Tornado-Signature` (`t=…,v1=…`) : `src/webhooks.ts:24`, `:75` |
-| Événement | Événement de job : `src/webhooks.ts:202` | Événement d'organisation : `src/webhooks.ts:214` |
+| Événement | Événement de job : `src/webhooks.ts:206` | Événement d'organisation : `src/webhooks.ts:218` |
 | Création | Job unique : `src/types.ts:266` | Émission Spotify, qui crée un lot : `src/types.ts:280` |
 
 ## Frontières
