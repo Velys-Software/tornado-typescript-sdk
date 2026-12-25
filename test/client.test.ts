@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
+import type { ServerResponse } from 'node:http';
 import { describe, test } from 'node:test';
 import { inspect } from 'node:util';
 
@@ -23,7 +24,7 @@ import {
   type CreateJobResponse,
   type Job,
 } from '../src/index.js';
-import { sendJson, sendText, startServer, TEST_API_KEY, withServer } from './server.js';
+import { sendJson, sendText, startServer, TEST_API_KEY, withServer, type RecordedRequest } from './server.js';
 
 const JOB_ID = '550e8400-e29b-41d4-a716-446655440000';
 const VIDEO = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
@@ -52,7 +53,6 @@ describe('requests', () => {
         assert.equal(req.method, 'POST');
         assert.equal(req.url, '/jobs');
         assert.equal(req.headers['x-api-key'], TEST_API_KEY);
-        assert.equal(req.headers['user-agent'], 'tornado-sdk-typescript/0.1.0');
         assert.equal(req.headers['user-agent'], USER_AGENT);
         assert.equal(req.headers['content-type'], 'application/json');
         assert.equal(req.headers['accept'], 'application/json');
@@ -188,7 +188,7 @@ describe('requests', () => {
     );
   });
 
-  test('calls fetch without a receiver, as browsers and edge runtimes require', async () => {
+  test('calls fetch without a receiver, as edge runtimes require', async () => {
     let receiver: unknown = 'not called';
     const strictFetch = function (this: unknown): Promise<Response> {
       receiver = this;
@@ -547,6 +547,112 @@ describe('retries', () => {
       client('http://127.0.0.1:9').getUsage({ signal: AbortSignal.abort() }),
       TornadoAbortError,
     );
+  });
+});
+
+describe('a call whose first outcome is unknown', () => {
+  test('a creation answered with a 2xx is never resent, and the error says that its ID was lost', async () => {
+    const creations: Array<(c: TornadoClient) => Promise<unknown>> = [
+      (c) => c.createJob({ url: VIDEO }),
+      (c) => c.createBulkJobs({ jobs: [VIDEO] }),
+      (c) => c.retryJob(JOB_ID),
+    ];
+    const bodies: Array<{ name: string; type: typeof TornadoError; answer: (res: ServerResponse) => void }> = [
+      { name: 'cut', type: TornadoConnectionError, answer: (res) => void res.write('{"job', () => res.destroy()) },
+      { name: 'stalled', type: TornadoTimeoutError, answer: (res) => void res.write('{"job') },
+      { name: 'empty', type: TornadoError, answer: (res) => void res.end() },
+      { name: 'truncated', type: TornadoError, answer: (res) => void res.end('{"job') },
+    ];
+    for (const { name, type, answer } of bodies) {
+      for (const create of creations) {
+        await withServer(
+          (_req, res) => {
+            res.writeHead(201, { 'content-type': 'application/json' });
+            answer(res);
+          },
+          async (server) => {
+            await assert.rejects(create(client(server.baseUrl, { timeoutMs: 300, maxRetries: 3 })), (e: unknown) => {
+              assert.ok(e instanceof type, `${name}: ${String(e)}`);
+              assert.match(e.message, /was created, but its ID was lost.*listJobs/, name);
+              return true;
+            });
+            assert.equal(server.requests.length, 1, name);
+          },
+        );
+      }
+    }
+  });
+
+  test('a batch created behind a gateway 524 is not sent again and is found with listJobs', async () => {
+    const url = 'https://open.spotify.com/show/7iQXmUT7XGuZSzAMjoNWlX';
+    await withServer(
+      (req, res) => {
+        if (req.method === 'POST') return sendText(res, 524, 'error code: 524');
+        if (req.url === '/batch/b-1') return sendJson(res, 200, { id: 'b-1', show_url: url, status: 'processing' });
+        return sendJson(res, 200, { jobs: [{ id: 'j-1', url: 'https://open.spotify.com/episode/x', status: 'Pending', batch_id: 'b-1' }], total: 1, limit: 100, offset: 0 });
+      },
+      async (server) => {
+        const c = client(server.baseUrl);
+        await assert.rejects(c.createJob({ url }), (e: unknown) => e instanceof InternalServerError && e.status === 524);
+        const { jobs } = await c.listJobs({ limit: 100 });
+        const batchId = jobs[0]!.batch_id;
+        assert.equal(batchId, 'b-1');
+        assert.equal((await c.getBatch(batchId)).show_url, url);
+        assert.equal(server.requests.filter((r) => r.method === 'POST').length, 1);
+      },
+    );
+  });
+
+  /** The first DELETE gets a 5xx, the next one the 400 of a job that has nothing left to cancel or delete. */
+  const repeated = (refusal: string, jobStatus: number, job: unknown) => (req: RecordedRequest, res: ServerResponse, i: number) => {
+    if (req.method === 'GET') return sendJson(res, jobStatus, job);
+    return i === 0
+      ? sendJson(res, 502, { error: 'Bad gateway' }, { 'retry-after': '0' })
+      : sendJson(res, 400, { error: refusal });
+  };
+  const finished = 'Job cannot be cancelled (already finished)';
+
+  test('a cancel refused after a 5xx succeeds when the job is Cancelled', async () => {
+    await withServer(repeated(finished, 200, { id: JOB_ID, url: VIDEO, status: 'Cancelled' }), async (server) => {
+      const result = await client(server.baseUrl).cancelJob(JOB_ID);
+      assert.equal(result.job_id, JOB_ID);
+      assert.equal(result.status, 'cancelled');
+      assert.deepEqual(server.requests.map((r) => r.method), ['DELETE', 'DELETE', 'GET']);
+    });
+  });
+
+  test('a cancel refused after a 5xx throws the 400 when the job is not known to be Cancelled', async () => {
+    for (const [status, job] of [[200, { id: JOB_ID, url: VIDEO, status: 'Completed' }], [503, { error: 'capacity' }]] as const) {
+      await withServer(repeated(finished, status, job), async (server) => {
+        await assert.rejects(client(server.baseUrl).cancelJob(JOB_ID), BadRequestError);
+        assert.deepEqual(server.requests.map((r) => r.method), ['DELETE', 'DELETE', 'GET'], 'the job is read once');
+      });
+    }
+  });
+
+  test('a cancel refused at once, or after a 429, throws the 400 without reading the job', async () => {
+    for (const limited of [false, true]) {
+      await withServer(
+        (_req, res, i) =>
+          limited && i === 0
+            ? sendJson(res, 429, { error: 'rate_limit_exceeded' }, { 'retry-after': '0' })
+            : sendJson(res, 400, { error: finished }),
+        async (server) => {
+          await assert.rejects(client(server.baseUrl).cancelJob(JOB_ID), BadRequestError);
+          assert.ok(server.requests.every((r) => r.method === 'DELETE'));
+        },
+      );
+    }
+  });
+
+  test('a file deletion refused after a 5xx throws that 5xx, not the 400', async () => {
+    await withServer(repeated('Job has no file to delete', 200, {}), async (server) => {
+      await assert.rejects(client(server.baseUrl).deleteJobFile(JOB_ID), (e: unknown) => e instanceof InternalServerError && e.status === 502);
+      assert.deepEqual(server.requests.map((r) => r.method), ['DELETE', 'DELETE']);
+    });
+    await withServer((_req, res) => sendJson(res, 400, { error: 'Job has no file to delete' }), async (server) => {
+      await assert.rejects(client(server.baseUrl).deleteJobFile(JOB_ID), BadRequestError);
+    });
   });
 });
 

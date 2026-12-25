@@ -1,0 +1,14 @@
+{
+  "source": "TornadoAPI commit b1a5efc: docs/api-reference (statuses, download_strategy, is-short) and src (failure kinds). FailureDetectedBy holds the values the SDK chose to list: the API can send others",
+  "JobStatus": ["Pending", "Processing", "Completed", "Failed", "Warning", "Skipped", "Cancelled", "CancelledByAdmin"],
+  "JobErrorType": ["error", "warning"],
+  "BatchStatus": ["paused", "processing", "completed", "finished"],
+  "DownloadStrategy": ["primary", "primary_alt", "fallback_1", "fallback_2", "fallback_3", "other"],
+  "FailureKind": [
+    "geo_blocked", "private", "members_only", "premium_only", "age_restricted", "deleted_by_uploader",
+    "copyright_takedown", "policy_violation", "account_terminated", "live_upcoming", "sign_in_required", "clip_out_of_range",
+    "destination_permission", "destination_not_found", "destination_credentials", "destination_billing",
+    "budget_paused", "key_paused", "subscription_suspended", "api_key_revoked"
+  ],
+  "FailureDetectedBy": ["precheck", "destination", "worker"]
+}

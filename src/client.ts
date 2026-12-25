@@ -105,7 +105,15 @@ const PRE_ADMISSION_5XX_CODES: ReadonlySet<string> = new Set([
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
-interface RequestSpec {
+/**
+ * Added to the error of a creation whose 2xx answer could not be read: the
+ * caller must not take it for a refusal and send the request again.
+ */
+const CREATED_ID_LOST =
+  ' The API had already accepted the request: the job or batch was created, but its ID was lost. ' +
+  'Find it with listJobs() instead of sending the request again.';
+
+interface RequestSpec<T> {
   method: HttpMethod;
   path: string;
   query?: Record<string, string | number | undefined>;
@@ -114,6 +122,12 @@ interface RequestSpec {
   replayable: boolean;
   /** The call creates jobs: see PRE_ADMISSION_5XX_CODES. */
   createsJobs?: boolean;
+  /**
+   * Decides the outcome of a 400 received after `first`, a failure of the same
+   * call that may have reached the API: the 400 can be the effect of that
+   * earlier attempt.
+   */
+  onRepeated400?: (refusal: TornadoAPIError, first: TornadoError) => Promise<T>;
 }
 
 interface RawResponse {
@@ -181,9 +195,11 @@ export class TornadoClient {
    * acceptance; otherwise the error is thrown so that a job is never created
    * twice. Check your jobs before resubmitting.
    *
-   * Listing a large playlist, channel or show can take longer than the default
-   * 60 s: pass a larger `timeoutMs`, because the server creates the batch even
-   * when the response is not waited for.
+   * Listing a large playlist, channel or show can take minutes. `timeoutMs`
+   * gives the call more than the default 60 s, but past about 2 minutes a
+   * gateway can answer 5xx while the API still creates the batch. After a 5xx
+   * or a timeout, look for the batch before sending the request again: its jobs
+   * carry its `batch_id` in {@link listJobs}.
    */
   async createJob(params: CreateJobParams, options?: RequestOptions): Promise<CreateJobResponse> {
     return this.#request(
@@ -217,10 +233,24 @@ export class TornadoClient {
    * `DELETE /jobs/{id}`: cancel a queued or in-flight job. The record and any
    * delivered file are kept. A job cancelled while downloading is billed for
    * the data already downloaded.
+   *
+   * When a 5xx is retried and the API then answers 400, the job is read once:
+   * if it is `Cancelled`, the first attempt worked and the call succeeds.
    */
   async cancelJob(jobId: string, options?: RequestOptions): Promise<CancelJobResponse> {
     return this.#request(
-      { method: 'DELETE', path: `/jobs/${segment(jobId, 'jobId')}`, replayable: false },
+      {
+        method: 'DELETE',
+        path: `/jobs/${segment(jobId, 'jobId')}`,
+        replayable: false,
+        onRepeated400: async (refusal) => {
+          const job = await this.getJob(jobId, { ...options, maxRetries: 0 }).catch((error: unknown) => {
+            throw error instanceof TornadoAbortError ? error : refusal;
+          });
+          if (job.status !== 'Cancelled') throw refusal;
+          return { message: 'Job cancelled', job_id: jobId, status: 'cancelled' };
+        },
+      },
       options,
     );
   }
@@ -245,6 +275,9 @@ export class TornadoClient {
    * `DELETE /jobs/{id}/file`: delete the delivered file (or every clip of a
    * multi-clip job). For a job created with inline S3-compatible storage,
    * pass the original `storage` block.
+   *
+   * When a 5xx is retried and the API then answers 400, the 5xx is thrown: the
+   * file may have been deleted by the first attempt.
    */
   async deleteJobFile(
     jobId: string,
@@ -257,6 +290,9 @@ export class TornadoClient {
         path: `/jobs/${segment(jobId, 'jobId')}/file`,
         body: params.storage === undefined ? undefined : { storage: params.storage },
         replayable: false,
+        onRepeated400: async (_refusal, first) => {
+          throw first;
+        },
       },
       options,
     );
@@ -421,10 +457,12 @@ export class TornadoClient {
   // Transport
   // -------------------------------------------------------------------------
 
-  async #request<T>(spec: RequestSpec, options: RequestOptions = {}): Promise<T> {
+  async #request<T>(spec: RequestSpec<T>, options: RequestOptions = {}): Promise<T> {
     const maxRetries = checkRetries(options.maxRetries ?? this.maxRetries);
     const timeoutMs = checkTimeout(options.timeoutMs ?? this.timeoutMs, 'timeoutMs');
     const { signal } = options;
+    /** First failure after which the API may have done the work all the same. */
+    let first: TornadoError | undefined;
 
     for (let attempt = 0; ; attempt++) {
       let raw: RawResponse;
@@ -432,6 +470,7 @@ export class TornadoClient {
         raw = await this.#attempt(spec, timeoutMs, signal);
       } catch (error) {
         if (error instanceof TornadoConnectionError && spec.replayable && attempt < maxRetries) {
+          first ??= error;
           await sleep(backoffDelay(attempt), signal);
           continue;
         }
@@ -442,7 +481,7 @@ export class TornadoClient {
       if (raw.status >= 200 && raw.status < 300) {
         if (typeof body === 'string' || body === null) {
           throw new TornadoError(
-            `${spec.method} ${spec.path}: expected JSON, got a ${raw.status} response with a non-JSON body.`,
+            `${spec.method} ${spec.path}: expected JSON, got a ${raw.status} response with a non-JSON body.${spec.createsJobs ? CREATED_ID_LOST : ''}`,
           );
         }
         return body as T;
@@ -467,15 +506,17 @@ export class TornadoClient {
       if (attempt < maxRetries && shouldRetry(spec, error)) {
         const delay = error.retryAfterMs ?? backoffDelay(attempt);
         if (delay <= MAX_RETRY_AFTER_MS) {
+          if (error.status >= 500) first ??= error;
           await sleep(delay, signal);
           continue;
         }
       }
+      if (error.status === 400 && first && spec.onRepeated400) return spec.onRepeated400(error, first);
       throw error;
     }
   }
 
-  async #attempt(spec: RequestSpec, timeoutMs: number, signal?: AbortSignal): Promise<RawResponse> {
+  async #attempt(spec: RequestSpec<unknown>, timeoutMs: number, signal?: AbortSignal): Promise<RawResponse> {
     if (signal?.aborted) throw new TornadoAbortError('The request was aborted.');
     // Before the timer starts: a value that cannot be serialised throws here.
     const body = spec.body === undefined ? undefined : JSON.stringify(spec.body);
@@ -498,9 +539,10 @@ export class TornadoClient {
     };
     if (body !== undefined) headers['content-type'] = 'application/json';
 
-    // Called as a plain function: browsers and edge runtimes reject their own
-    // `fetch` when `this` is another object.
+    // Called as a plain function: edge runtimes reject their own `fetch` when
+    // `this` is another object.
     const fetchImpl = this.#fetch;
+    let lost = '';
     try {
       const response = await fetchImpl(this.#url(spec), {
         method: spec.method,
@@ -509,6 +551,7 @@ export class TornadoClient {
         redirect: 'manual',
         signal: controller.signal,
       });
+      if (response.ok && spec.createsJobs) lost = CREATED_ID_LOST;
       // Read the body inside the timeout as well.
       const text = await response.text();
       const responseHeaders: Record<string, string> = {};
@@ -518,12 +561,12 @@ export class TornadoClient {
       return { status: response.status, headers: responseHeaders, text: this.#redact(text) };
     } catch (error) {
       if (timedOut) {
-        throw new TornadoTimeoutError(`${spec.method} ${spec.path} timed out after ${timeoutMs} ms.`);
+        throw new TornadoTimeoutError(`${spec.method} ${spec.path} timed out after ${timeoutMs} ms.${lost}`);
       }
-      if (signal?.aborted) throw new TornadoAbortError('The request was aborted.');
+      if (signal?.aborted) throw new TornadoAbortError(`The request was aborted.${lost}`);
       // The original error is not attached: only a scrubbed description of it.
       throw new TornadoConnectionError(
-        `${spec.method} ${spec.path} failed: ${this.#redact(describeError(error))}`,
+        `${spec.method} ${spec.path} failed: ${this.#redact(describeError(error))}${lost && `.${lost}`}`,
       );
     } finally {
       if (timer !== undefined) clearTimeout(timer);
@@ -531,7 +574,7 @@ export class TornadoClient {
     }
   }
 
-  #url(spec: RequestSpec): string {
+  #url(spec: RequestSpec<unknown>): string {
     let url = this.baseUrl + spec.path;
     if (spec.query) {
       const search = new URLSearchParams();
@@ -610,7 +653,7 @@ export class TornadoClient {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function shouldRetry(spec: RequestSpec, error: TornadoAPIError): boolean {
+function shouldRetry(spec: RequestSpec<unknown>, error: TornadoAPIError): boolean {
   if (error.status === 429) return true;
   if (error.status >= 500) {
     return !spec.createsJobs || (error.code !== undefined && PRE_ADMISSION_5XX_CODES.has(error.code));
