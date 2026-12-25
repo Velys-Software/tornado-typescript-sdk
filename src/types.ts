@@ -370,7 +370,7 @@ export interface Job {
   file_size?: number | null;
   native_video_codec?: string | null;
   native_audio_codec?: string | null;
-  /** `native`, `ytdlp` or `cascade`. */
+  /** Download path that delivered the file: `primary`, `primary_alt`, `fallback_1`, `fallback_2`, `fallback_3` or `other`. */
   download_strategy?: string | null;
   cascade_total_attempts?: number | null;
   download_retries?: number | null;
@@ -525,6 +525,11 @@ export interface CreateBulkJobsResponse {
   /** Jobs accepted. Compare with the submitted count: it can be smaller. */
   total_jobs: number;
   job_ids: string[];
+  /**
+   * Positions in the submitted `jobs` (from 0) of the items that could not be
+   * queued; submit them again. Absent when every item was accepted.
+   */
+  rejected_jobs?: number[];
 }
 
 // ---------------------------------------------------------------------------

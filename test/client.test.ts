@@ -182,6 +182,16 @@ describe('requests', () => {
     );
   });
 
+  test('calls fetch without a receiver, as browsers and edge runtimes require', async () => {
+    let receiver: unknown = 'not called';
+    const strictFetch = function (this: unknown): Promise<Response> {
+      receiver = this;
+      return Promise.resolve(Response.json({ job_id: JOB_ID }));
+    };
+    await client('https://api.example.test', { fetch: strictFetch }).createJob({ url: VIDEO });
+    assert.equal(receiver, undefined);
+  });
+
   test('createBulkJobs turns URL strings into items and keeps shared options', async () => {
     await withServer(
       (_req, res) => sendJson(res, 201, { batch_id: 'b', total_jobs: 2, job_ids: ['1', '2'] }),

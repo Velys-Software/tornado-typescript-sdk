@@ -25,12 +25,12 @@ Relevés sur `main` le 2026-12-05. Univers : `live` actif, `leftover` résiduel,
 | job-status | Statuts d'un job et statuts terminaux | live | `src/types.ts:15`, `src/status.ts:16`, `:26` |
 | wait | Attente d'un job ou d'un lot jusqu'à un statut terminal | live | `src/client.ts:60`, `:265`, `:351` |
 | bulk | Création de plusieurs jobs en une requête | live | `src/client.ts:287`, `src/types.ts:495` |
-| batch | Lot : lecture, renommage, démarrage | live | `src/client.ts:309`, `:320`, `:340`, `src/types.ts:538` |
+| batch | Lot : lecture, renommage, démarrage | live | `src/client.ts:309`, `:320`, `:340`, `src/types.ts:543` |
 | metadata | Métadonnées d'une URL, Short YouTube, vidéo d'émission Spotify | live | `src/client.ts:369`, `:377`, `:389` |
-| usage | Consommation du compte | live | `src/client.ts:408`, `src/types.ts:626` |
+| usage | Consommation du compte | live | `src/client.ts:408`, `src/types.ts:631` |
 | storage | Destination de stockage portée par le job ou par le compte | live | `src/types.ts:147`, `:200` |
 | errors | Hiérarchie des erreurs par statut HTTP | live | `src/errors.ts:24`, `:51`, `:152` |
-| retry | Nouvelles tentatives sur 429 et 5xx | live | `src/client.ts:417`, `:580`, `:595` |
+| retry | Nouvelles tentatives sur 429 et 5xx | live | `src/client.ts:417`, `:583`, `:598` |
 | webhook | Vérification et lecture des webhooks | live | `src/webhooks.ts:42`, `:75`, `:112`, `:226` |
 
 ## Règles

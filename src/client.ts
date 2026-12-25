@@ -492,8 +492,11 @@ export class TornadoClient {
       body = JSON.stringify(spec.body);
     }
 
+    // Called as a plain function: browsers and edge runtimes reject their own
+    // `fetch` when `this` is another object.
+    const fetchImpl = this.#fetch;
     try {
-      const response = await this.#fetch(this.#url(spec), {
+      const response = await fetchImpl(this.#url(spec), {
         method: spec.method,
         headers,
         body,
