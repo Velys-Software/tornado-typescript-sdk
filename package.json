@@ -1,6 +1,6 @@
 {
   "name": "tornado-api",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Official TypeScript and JavaScript SDK for Tornado API: submit a YouTube or Spotify URL, get the video or audio file delivered to your storage.",
   "license": "MIT",
   "author": "Tornado API (https://tornadoapi.io)",
