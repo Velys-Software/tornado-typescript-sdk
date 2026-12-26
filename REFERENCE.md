@@ -1,6 +1,6 @@
 # Tornado TypeScript SDK reference
 
-Describes version 0.1.0 of the SDK.
+Describes version 0.1.1 of the SDK.
 
 This page lists the main types and methods of the SDK. For a guided introduction, read the [README](README.md). For the meaning of every API field, read the [API documentation](https://docs.tornadoapi.io).
 
@@ -23,11 +23,12 @@ This page lists the main types and methods of the SDK. For a guided introduction
 ## Installation
 
 ```bash
-npm install github:Velys-Software/tornado-typescript-sdk#v0.1.0
+npm install github:Velys-Software/tornado-typescript-sdk#v0.1.1
 ```
 
-- Imported as `tornado-api`, version 0.1.0.
-- Node.js 18 or later. ES module and CommonJS builds, with type declarations.
+- Imported as `tornado-api`, version 0.1.1.
+- Runs on a server: Node.js 18 or later, or a Cloudflare Worker with the `nodejs_compat` flag. Never use it in a web page: that would publish your API key.
+- ES module and CommonJS builds, with type declarations.
 - No runtime dependency. The package is built from source during installation.
 
 ## Client and options
@@ -46,7 +47,7 @@ const tornado = new TornadoClient({ apiKey: process.env.TORNADO_API_KEY });
 | `maxRetries` | `3` | Extra attempts after the first one |
 | `fetch` | global `fetch` | Custom `fetch` implementation |
 
-`baseUrl`, `timeoutMs` and `maxRetries` are readable on the client. Requests identify themselves with `USER_AGENT` (`tornado-sdk-typescript/0.1.0`).
+`baseUrl`, `timeoutMs` and `maxRetries` are readable on the client. Requests identify themselves with `USER_AGENT` (`tornado-sdk-typescript/0.1.1`).
 
 Every method that sends one request takes a last optional argument, `RequestOptions`: `timeoutMs`, `maxRetries` and `signal` (an `AbortSignal`), for that call only.
 
@@ -133,6 +134,8 @@ Responses are the JSON objects of the API, typed by interfaces. The main fields 
 | `subtitle_url` | Delivery URL of the subtitles |
 | `thumbnail_url` | Delivery URL of the thumbnail |
 | `clip_files` | One entry per clip, in request order |
+| `content_notice` | Set when the file does not start at the beginning of the video |
+| `reencoding_notice` | Set when the file was delivered without the conversion asked for |
 | `file_size` | Size of the delivered file, in bytes |
 | `error` | Human-readable reason; the text can change |
 | `error_type` | `error` or `warning` |
@@ -170,7 +173,7 @@ Responses are the JSON objects of the API, typed by interfaces. The main fields 
 | `signal` | none | none |
 | `onPoll` | called with each state read | same |
 
-Pass `timeoutMs: Infinity` to wait without a limit. When the time is over, the promise rejects with `WaitTimeoutError`, which carries `last`, the last state read.
+Pass `timeoutMs: Infinity` to wait without a limit. When the time is over, the promise rejects with `WaitTimeoutError`, which carries `last`, the last state read. If no state was ever received, it rejects with `TornadoTimeoutError`. A read in progress at that moment has 5 more seconds to finish.
 
 Helpers: `isTerminalJobStatus(status)`, `isTerminalBatchStatus(status)` and the list `JOB_STATUSES`.
 
@@ -178,7 +181,7 @@ Helpers: `isTerminalJobStatus(status)`, `isTerminalBatchStatus(status)` and the 
 
 A bulk request and a batch are different things:
 
-- A **bulk request** submits 1 to 100 URLs that share the same options. Its `batch_id` groups the jobs, but it cannot be read with `GET /batch/{id}`: follow each returned job ID. The API can accept only part of the list: compare the returned total with the number of URLs you sent. `rejected_jobs` in the response then gives the refused positions, from 0. It is present in the returned object but not declared in the type.
+- A **bulk request** submits 1 to 100 URLs that share the same options. Its `batch_id` groups the jobs, but it cannot be read with `GET /batch/{id}`: follow each returned job ID. The API can accept only part of the list: compare the returned total with the number of URLs you sent. `rejected_jobs` in the response then gives the positions, from 0, of the items to submit again. It is absent when every item was accepted.
 - A **batch** is created by the API when the URL of a job is a playlist, a channel or a Spotify show. It has its own status and counters. A video link that also names a playlist (`watch?v=…&list=PL…`) counts as a playlist: every video is downloaded, and each one is billed.
 
 | Batch status | Meaning |
@@ -196,7 +199,7 @@ In `createBulkJobs`, each item of `jobs` is a URL string or `{ url, filename }`.
 
 | Class | Raised for |
 |---|---|
-| `TornadoError` | Base class of every SDK error |
+| `TornadoError` | Base class of every SDK error. Thrown as such when a 2xx response is not JSON |
 | `TornadoAPIError` | HTTP error, base of the classes below |
 | `BadRequestError` | 400 |
 | `AuthenticationError` | 401 |
@@ -208,7 +211,7 @@ In `createBulkJobs`, each item of `jobs` is a URL string or `{ url, filename }`.
 | `TornadoConnectionError` | No HTTP response |
 | `TornadoTimeoutError` | Attempt timeout; derives from `TornadoConnectionError` |
 | `TornadoAbortError` | The `signal` was aborted |
-| `WaitTimeoutError` | A wait reached its limit |
+| `WaitTimeoutError` | A wait reached its limit (`TornadoTimeoutError` if no status was ever received) |
 | `WebhookVerificationError` | Invalid webhook header |
 
 `parseWebhookPayload` throws a plain `TornadoError` when the body is not a JSON object. Catch `TornadoError`, the base class, to cover both cases.
@@ -229,9 +232,15 @@ The codes accepted for creation calls are `internal_error`, `billing_status_unav
 
 The first wait is 250 to 500 ms. It doubles at each attempt, up to 8 seconds. When the API gives a delay (`Retry-After` header, in seconds or as a date, or `retry_after` in the body), the client uses it. A delay above 60 seconds is not waited: the error is thrown with `retryAfterMs`.
 
+When the API accepted a creation but the answer was cut, timed out or could not be read, nothing is sent again. The message of the error says that the ID was lost: find the job with `listJobs`.
+
+`cancelJob` and `deleteJobFile` can get a 5xx although the API did the work, then a 400 on the retry. `cancelJob` then reads the job once and succeeds if it is `Cancelled`. `deleteJobFile` throws the 5xx, not the misleading 400.
+
 Redirects are not followed, so the API key is never sent to another address.
 
-**Before you submit again after an error:** an error without a response does not prove that nothing was created. The API can keep creating jobs, for example for a long channel, after the client gave up. Look at `listJobs` first, because a second submission is downloaded and billed too.
+**Before you submit again after an error:** an error without a response does not prove that nothing was created. The API can keep creating jobs, for example for a long channel, after the client gave up. Look at `listJobs` first, because a second submission is downloaded and billed too. The jobs of a batch carry its `batch_id`.
+
+**Large playlists, channels and shows** can take minutes to list. Pass a longer limit to that call, for example `{ timeoutMs: 2 * 60_000 }`. A longer one does not help: beyond about 2 minutes, a gateway can answer 5xx while the batch is still being created.
 
 The end of a wait does not stop the job: it continues on the server. [Cancelling a job](https://docs.tornadoapi.io/api-reference/jobs/cancel) while it downloads is billed for the data already downloaded.
 
@@ -287,12 +296,10 @@ if ('job_id' in created) {
 Submit several URLs:
 
 ```ts
-const bulk = await tornado.createBulkJobs({
-  jobs: ['https://www.youtube.com/watch?v=VIDEO_ID', { url: 'https://www.youtube.com/watch?v=VIDEO_ID_2', filename: 'second' }],
-  folder: 'my-folder',
-});
+const jobs = ['https://www.youtube.com/watch?v=VIDEO_ID', { url: 'https://www.youtube.com/watch?v=VIDEO_ID_2', filename: 'second' }];
+const bulk = await tornado.createBulkJobs({ jobs, folder: 'my-folder' });
 console.log(bulk.job_ids);
-if (bulk.total_jobs < 2) console.warn('some URLs were refused:', bulk);
+for (const position of bulk.rejected_jobs ?? []) console.warn('submit again:', jobs[position]);
 ```
 
 Verify an organization webhook (endpoint in shared key mode):
@@ -319,7 +326,7 @@ npm run typecheck
 npm test
 ```
 
-`npm test` builds the ES module and CommonJS outputs, compiles the tests, then runs `node --test` against a local mock server (`test/server.ts`). It never calls the real API.
+`npm test` builds the ES module and CommonJS outputs, compiles the tests, then runs `node --test` against a local mock server (`test/server.ts`). It never calls the real API. `test/contract.test.ts` compares the types with the fields and values of the API documentation. GitHub Actions runs the type check and the tests on Node.js 18 and 26.
 
 | File | Content |
 |---|---|
@@ -333,4 +340,4 @@ npm test
 
 ## Publishing
 
-The current distribution is the Git tag `v0.1.0`; the README announces a registry package for later. To prepare a version, change `package.json` and `src/version.ts` together (`test/package.test.ts` checks that they match), run the tests, then create the tag. The `prepare` script builds the package. Only `dist`, the README and the license are included. The repository contains no release automation.
+The SDK is distributed by Git tags, such as `v0.1.1`; the README announces a registry package for later. To prepare a version, change `package.json` and `src/version.ts` together (`test/package.test.ts` checks that they match), run the tests, then create the tag. The `prepare` script builds the package. Only `dist`, the README and the license are included. The repository contains no release automation.
