@@ -76,12 +76,17 @@ describe('parseWebhookPayload', () => {
       key: 'videos/my-video.mp4',
       s3_url: null,
       title: 'My Video Title',
+      channel: 'My Channel',
+      content_notice: { code: 'beginning_unavailable', message: 'm', estimated_start_seconds: 12.5, first_served_segment: 3 },
     };
     const event = parseWebhookPayload(new TextEncoder().encode(JSON.stringify(completed)));
     assert.ok('type' in event);
     const typed: JobWebhookEvent = event;
-    if (typed.type === 'job_completed') assert.equal(typed.key, 'videos/my-video.mp4');
-    else assert.fail('expected job_completed');
+    if (typed.type === 'job_completed') {
+      assert.equal(typed.key, 'videos/my-video.mp4');
+      assert.equal(typed.channel, 'My Channel');
+      assert.equal(typed.content_notice?.first_served_segment, 3);
+    } else assert.fail('expected job_completed');
 
     const org = parseWebhookPayload('{"event":"job.completed","delivery_id":"d1","at":"2026-01-01T00:00:00Z","data":{"job_id":"j1"}}');
     assert.ok('event' in org);

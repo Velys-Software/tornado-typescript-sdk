@@ -2,7 +2,8 @@
 
 Official client for [Tornado API](https://tornadoapi.io). Send a YouTube or Spotify URL; Tornado delivers the video or audio file to your storage (S3-compatible, Azure Blob, Google Cloud Storage, Alibaba OSS) or to Tornado-managed storage.
 
-- Node.js 18 or later. Uses the built-in `fetch`; no runtime dependency.
+- Runs on a server: Node.js 18 or later, or a Cloudflare Worker with the `nodejs_compat` flag. Never use it in a web page: that would publish your API key.
+- Uses the built-in `fetch`; no runtime dependency.
 - ES modules and CommonJS, with TypeScript types included. Works from plain JavaScript.
 - Product page: <https://tornadoapi.io/youtube-downloader-api>
 - API documentation: <https://docs.tornadoapi.io>
@@ -12,7 +13,7 @@ Official client for [Tornado API](https://tornadoapi.io). Send a YouTube or Spot
 Install from GitHub (npm builds the package from source during installation):
 
 ```bash
-npm install github:Velys-Software/tornado-typescript-sdk#v0.1.0
+npm install github:Velys-Software/tornado-typescript-sdk#v0.1.1
 ```
 
 The package is then imported as `tornado-api`. Registry package coming soon.
@@ -79,7 +80,11 @@ try {
 For a playlist, channel or show, wait on the batch:
 
 ```ts
-const created = await tornado.createJob({ url: 'https://open.spotify.com/show/7iQXmUT7XGuZSzAMjoNWlX' });
+// Listing a large collection can take longer than the default 60 s.
+const created = await tornado.createJob(
+  { url: 'https://open.spotify.com/show/7iQXmUT7XGuZSzAMjoNWlX' },
+  { timeoutMs: 2 * 60_000 },
+);
 if ('batch_id' in created) {
   const batch = await tornado.waitForBatch(created.batch_id, { timeoutMs: Infinity });
   console.log(batch.status, batch.completed_episodes, '/', batch.total_episodes);
@@ -87,6 +92,36 @@ if ('batch_id' in created) {
 ```
 
 Both helpers accept an `AbortSignal` (`signal`).
+
+Listing a large playlist, channel or show can take minutes. Waiting longer than about 2 minutes does not help: a gateway can then answer 5xx while the API still creates the batch. After a 5xx or a timeout, do not send the request again before you have looked for the batch:
+
+```ts
+const { jobs } = await tornado.listJobs({ limit: 100 }); // newest first
+const recentBatches = new Set(jobs.flatMap((job) => job.batch_id ?? []));
+```
+
+`getBatch(batchId)` returns the URL you submitted as `show_url`. It answers 404 while the batch is still being created, and for the `batch_id` of a bulk request.
+
+## Creating many jobs
+
+`createBulkJobs` creates up to 100 jobs that share the same options. The API can accept only some of them: `rejected_jobs` then holds the positions, in the list you sent, of the items to submit again.
+
+```ts
+const items = [
+  { url: 'https://www.youtube.com/watch?v=VIDEO_1' },
+  { url: 'https://www.youtube.com/watch?v=VIDEO_2', filename: 'second-video' },
+];
+const bulk = await tornado.createBulkJobs({ jobs: items, format: 'mp4' });
+console.log('Accepted:', bulk.job_ids);
+
+const rejected = (bulk.rejected_jobs ?? []).map((position) => items[position]!);
+if (rejected.length > 0) {
+  const second = await tornado.createBulkJobs({ jobs: rejected, format: 'mp4' });
+  console.log('Accepted the second time:', second.job_ids);
+}
+```
+
+Follow each job with `getJob` or `waitForJob`.
 
 ## Webhooks
 
@@ -172,7 +207,7 @@ Not in this version: the storage and Slack configuration endpoints (`/user/*`).
 | `TornadoAPIError` | any other non-2xx status; base class of the above |
 | `TornadoConnectionError`, `TornadoTimeoutError` | no response, or no response in time |
 | `TornadoAbortError` | your `AbortSignal` fired |
-| `WaitTimeoutError` | `waitForJob` / `waitForBatch` reached `timeoutMs` |
+| `WaitTimeoutError` | `waitForJob` / `waitForBatch` reached `timeoutMs` (`TornadoTimeoutError` if no status was ever received) |
 
 All extend `TornadoError`. A `TornadoAPIError` has `status`, `code` (the `error` field of the body: a stable code such as `budget_paused`, or a sentence, depending on the check), `message`, `body`, `headers` and `retryAfterMs`.
 
@@ -195,6 +230,8 @@ try {
 - Up to `maxRetries` retries (default 3) with a growing, randomised delay (at most 0.5 s, then 1 s, 2 s, ... capped at 8 s). The delay given by `Retry-After`, or by a `retry_after` field in the body, is respected. A delay over 60 s is not waited for: the error is thrown with `retryAfterMs`.
 - 429 is retried on every call.
 - 5xx is retried on every call except those that create jobs (`createJob`, `createBulkJobs`, `retryJob`). For those, only the 5xx codes the API documents as refusals before acceptance are retried (`internal_error`, `billing_status_unavailable`, `rate_limiter_unavailable`, `credential_encryption_unavailable`). Another 5xx can follow a write whose acknowledgement was lost; resending could create a duplicate job, so the error is thrown and you should check your jobs (`listJobs`) before resubmitting.
+- When the API has accepted a creation but the answer is cut or times out, nothing is sent again: the error says that the ID was lost, and `listJobs` finds the job.
+- `cancelJob` and `deleteJobFile` can get a 5xx although the API did the work, then a 400 on the retry. `cancelJob` then reads the job once and succeeds if it is `Cancelled`; `deleteJobFile` throws the 5xx, not the misleading 400.
 - A network error or a timeout is retried only on calls that are safe to repeat (reads, metadata, batch rename and start).
 - Redirects are not followed, so the key is never sent to another location.
 

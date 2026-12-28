@@ -84,6 +84,7 @@ export type FailureKind =
   | 'account_terminated'
   | 'live_upcoming'
   | 'sign_in_required'
+  | 'clip_out_of_range'
   // Storage destination refusals (status Failed)
   | 'destination_permission'
   | 'destination_not_found'
@@ -96,8 +97,18 @@ export type FailureKind =
   | 'api_key_revoked'
   | (string & {});
 
-/** Where a failure was established. */
-export type FailureDetectedBy = 'precheck' | 'native' | 'destination' | 'worker' | (string & {});
+/** Where a failure was established. Informational, and other values exist: branch on `kind`. */
+export type FailureDetectedBy = 'precheck' | 'destination' | 'worker' | (string & {});
+
+/** Download path that delivered a file. */
+export type DownloadStrategy =
+  | 'primary'
+  | 'primary_alt'
+  | 'fallback_1'
+  | 'fallback_2'
+  | 'fallback_3'
+  | 'other'
+  | (string & {});
 
 /** Details of a typed verdict, present when `failure_kind` is set. */
 export interface JobFailure {
@@ -265,6 +276,8 @@ export interface CreateJobParams {
 /** `POST /jobs` response for a single video. */
 export interface CreateJobSingleResponse {
   job_id: string;
+  /** Present when a requested conversion will not be applied; the file is still delivered. */
+  reencoding_notice?: string | null;
 }
 
 /** An episode of a Spotify show batch. */
@@ -284,6 +297,8 @@ export interface CreateJobShowBatchResponse {
   episodes: ShowEpisode[];
   /** Legacy list of the episode job IDs. */
   episode_jobs: string[];
+  /** Present when a requested conversion will not be applied; the file is still delivered. */
+  reencoding_notice?: string | null;
 }
 
 /** `POST /jobs` response for a YouTube playlist or channel. */
@@ -295,6 +310,8 @@ export interface CreateJobPlaylistBatchResponse {
   channel_id?: string;
   /** Channel URLs only. */
   playlist_id?: string;
+  /** Present when a requested conversion will not be applied; the file is still delivered. */
+  reencoding_notice?: string | null;
 }
 
 /**
@@ -317,6 +334,23 @@ export interface ClipFile {
   s3_key: string;
   s3_url: string | null;
   file_size: number;
+}
+
+/**
+ * The delivered file does not start at the beginning of the video, because the
+ * first part of a live replay could not be retrieved.
+ */
+export interface ContentNotice {
+  code: 'beginning_unavailable' | (string & {});
+  /** English sentence for humans. */
+  message: string;
+  /** Estimated position in the video, in seconds, at which the file starts. */
+  estimated_start_seconds: number;
+  first_served_segment: number;
+  /** Measured duration of the file, when only the end of the replay was available. */
+  delivered_seconds?: number;
+  /** Duration announced by the source, in seconds. Present with `delivered_seconds`. */
+  source_duration_seconds?: number;
 }
 
 /**
@@ -351,6 +385,8 @@ export interface Job {
   batch_id?: string | null;
   /** Multi-clip jobs, once delivered. The top-level `s3_url` is the first clip. */
   clip_files?: ClipFile[] | null;
+  /** Completed jobs whose file does not start at the beginning of the video. */
+  content_notice?: ContentNotice | null;
   /** Present when a requested conversion was not applied; the file was still delivered. */
   reencoding_notice?: string | null;
   download_speed_mbps?: number | null;
@@ -370,8 +406,7 @@ export interface Job {
   file_size?: number | null;
   native_video_codec?: string | null;
   native_audio_codec?: string | null;
-  /** `native`, `ytdlp` or `cascade`. */
-  download_strategy?: string | null;
+  download_strategy?: DownloadStrategy | null;
   cascade_total_attempts?: number | null;
   download_retries?: number | null;
   upload_retries?: number | null;
@@ -419,11 +454,17 @@ export interface JobListItem {
   failure_kind?: FailureKind | null;
   failure?: JobFailure | null;
   step?: JobStep | null;
+  /** Present when the job was created by a playlist, channel, show or bulk request. */
+  batch_id?: string | null;
   /** Milliseconds since epoch. */
   created_at?: number | null;
   /** Milliseconds since epoch. */
   finished_at?: number | null;
   file_size?: number | null;
+  /** Completed jobs whose file does not start at the beginning of the video. */
+  content_notice?: ContentNotice | null;
+  /** Present when a requested conversion was not applied; the file was still delivered. */
+  reencoding_notice?: string | null;
 }
 
 /** Query of `GET /jobs`. */
@@ -458,6 +499,8 @@ export interface RetryJobResponse {
   job_id: string;
   original_job_id: string;
   message: string;
+  /** Present when a requested conversion will not be applied; the file is still delivered. */
+  reencoding_notice?: string | null;
 }
 
 /** Body of `DELETE /jobs/{id}/file`. */
@@ -525,6 +568,13 @@ export interface CreateBulkJobsResponse {
   /** Jobs accepted. Compare with the submitted count: it can be smaller. */
   total_jobs: number;
   job_ids: string[];
+  /**
+   * Positions in the submitted `jobs` (from 0) of the items that could not be
+   * queued; submit them again. Absent when every item was accepted.
+   */
+  rejected_jobs?: number[];
+  /** Present when a requested conversion will not be applied; the file is still delivered. */
+  reencoding_notice?: string | null;
 }
 
 // ---------------------------------------------------------------------------

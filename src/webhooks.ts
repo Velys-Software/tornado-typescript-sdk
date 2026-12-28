@@ -15,7 +15,7 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { TornadoError, WebhookVerificationError } from './errors.js';
-import type { ClipFile, FailureKind, JobFailure } from './types.js';
+import type { ClipFile, ContentNotice, FailureKind, JobFailure } from './types.js';
 
 /** Header carrying the Simple key of an organization endpoint. */
 export const WEBHOOK_KEY_HEADER = 'X-Tornado-Webhook-Key';
@@ -145,12 +145,16 @@ export interface JobCompletedEvent {
   title?: string | null;
   description?: string | null;
   release_date?: string | null;
+  /** Name of the source channel, when available. */
+  channel?: string | null;
   subtitle_key?: string | null;
   subtitle_url?: string | null;
   thumbnail_key?: string | null;
   thumbnail_url?: string | null;
   /** Multi-clip jobs, in request order. */
   clip_files?: ClipFile[];
+  /** Present when the file does not start at the beginning of the video. */
+  content_notice?: ContentNotice | null;
   /** Present when a requested conversion was not applied. */
   reencoding_notice?: string | null;
 }
