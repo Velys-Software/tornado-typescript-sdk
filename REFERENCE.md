@@ -134,7 +134,7 @@ Responses are the JSON objects of the API, typed by interfaces. The main fields 
 | `subtitle_url` | Delivery URL of the subtitles |
 | `thumbnail_url` | Delivery URL of the thumbnail |
 | `clip_files` | One entry per clip, in request order |
-| `content_notice` | Set when the file does not start at the beginning of the video |
+| `content_notice` | Set on a full-video job whose file starts later than the video, because the first part of a live replay could not be retrieved |
 | `reencoding_notice` | Set when the file was delivered without the conversion asked for |
 | `file_size` | Size of the delivered file, in bytes |
 | `error` | Human-readable reason; the text can change |
@@ -200,7 +200,7 @@ In `createBulkJobs`, each item of `jobs` is a URL string or `{ url, filename }`.
 | Class | Raised for |
 |---|---|
 | `TornadoError` | Base class of every SDK error. Thrown as such when a 2xx response is not JSON |
-| `TornadoAPIError` | HTTP error, base of the classes below |
+| `TornadoAPIError` | HTTP error, base of the seven classes below, down to `InternalServerError` |
 | `BadRequestError` | 400 |
 | `AuthenticationError` | 401 |
 | `PermissionDeniedError` | 403 |
