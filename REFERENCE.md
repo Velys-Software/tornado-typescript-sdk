@@ -200,7 +200,7 @@ In `createBulkJobs`, each item of `jobs` is a URL string or `{ url, filename }`.
 | Class | Raised for |
 |---|---|
 | `TornadoError` | Base class of every SDK error. Thrown as such when a 2xx response is not JSON |
-| `TornadoAPIError` | HTTP error, base of the classes below |
+| `TornadoAPIError` | HTTP error, base of the seven classes below, down to `InternalServerError` |
 | `BadRequestError` | 400 |
 | `AuthenticationError` | 401 |
 | `PermissionDeniedError` | 403 |
